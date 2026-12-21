@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -43,6 +44,25 @@ _WS = frozenset(" \t\r\n\f\v")
 #: boundary stops counting — keeps first-audio + first barge-in point early
 #: without chopping every later comma. 0 disables early clause splitting.
 DEFAULT_FIRST_SEGMENT_MAX_CHARS = 48
+
+# Fork (maurorosero): minimum characters a segment must hold before a sentence
+# boundary may cut it (env HERMES_VOIP_TTS_MIN_SEGMENT_CHARS, default 0 = upstream
+# behaviour). Streaming TTS (ElevenLabs) sends the audio as it synthesises, so a
+# one-word sentence ("papá.") costs a full request (~600 ms gap + prosody reset).
+# With a floor the segmenter accumulates whole sentences and the reply comes out
+# as one continuous utterance.
+_MIN_SEGMENT_CHARS_KEY = "HERMES_VOIP_TTS_MIN_SEGMENT_CHARS"
+
+
+def _min_segment_chars_from_env() -> int:
+    raw = (os.environ.get(_MIN_SEGMENT_CHARS_KEY) or "").strip()
+    if not raw:
+        return 0
+    try:
+        value = int(raw)
+    except ValueError:
+        return 0
+    return max(0, value)
 
 
 class SentenceAggregator:
@@ -72,6 +92,7 @@ class SentenceAggregator:
             msg = f"first_segment_max_chars must be >= 0, got {first_segment_max_chars}"
             raise ValueError(msg)
         self._first_segment_max_chars = first_segment_max_chars
+        self._min_segment_chars = _min_segment_chars_from_env()
         self._buffer = ""
         self._emitted_first = False
 
@@ -119,19 +140,23 @@ class SentenceAggregator:
         ``flush``) rather than firing on a maybe-incomplete token.
         """
         buffer = self._buffer
-        # Fork (maurorosero): clause splitting applied to EVERY segment, not only
-        # the first. Upstream only allowed a comma/semicolon/colon cut before the
-        # first segment; later sentences waited for the full stop, so a 45-char
-        # reply was synthesised as one block (~6.5 s first audio at 4 threads).
-        # Each segment is now cut at the first clause within the cap.
-        clause_ok = self._first_segment_max_chars > 0
+        # Fork (maurorosero): upstream allowed a clause cut only before the first
+        # segment. That cut is kept as the default; with ``min_segment_chars`` the
+        # segmenter instead accumulates whole sentences before cutting (ElevenLabs
+        # streams the audio, so per-sentence requests only add ~600 ms gaps and
+        # reset the prosody on every boundary).
+        clause_ok = not self._emitted_first and self._first_segment_max_chars > 0
+        min_chars = self._min_segment_chars
         for index, char in enumerate(buffer):
             if char in _TERMINATORS:
                 end = self._terminator_end(index)
                 if end is not None:
+                    if end < min_chars:
+                        continue  # too short: keep accumulating whole sentences
                     return end
             elif (
                 clause_ok
+                and index + 1 >= min_chars
                 and char in _CLAUSE
                 and index < self._first_segment_max_chars
                 and self._followed_by_ws(index)

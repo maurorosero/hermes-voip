@@ -140,6 +140,10 @@ optional_env:
   - name: HERMES_VOIP_STT_PROVIDER
     description: "STT backend: sherpa-onnx (default) or deepgram."
     prompt: "STT provider"
+  - name: HERMES_VOIP_TTS_MIN_SEGMENT_CHARS
+    default: "0"
+    description: "Minimum characters before a sentence boundary cuts a TTS segment (0 = per sentence)."
+    prompt: "TTS min segment chars"
   - name: HERMES_VOIP_ASSISTANT_PREAMBLE
     description: "Override of the assistant persona preamble (operator wording lives in config, not code)."
     prompt: "Assistant persona preamble"
