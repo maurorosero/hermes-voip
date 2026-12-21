@@ -2231,6 +2231,7 @@ class CallLoop:
         after the body has finished, never concurrently with a pull.
         """
         first_frame_pending = on_first_frame is not None
+        _primer_cuadro_logueado = False
         total_samples = 0
         peak_amplitude = 0
         tts_sample_rate = 0
@@ -2254,7 +2255,8 @@ class CallLoop:
                         # at its delay boundary to detect dead air (don't fire while
                         # any agent audio — reply, greeting, or tone — is playing).
                         self._tts_audio_active = True
-                        if first_frame_pending:
+                        if not _primer_cuadro_logueado:
+                            _primer_cuadro_logueado = True
                             # Fork: medir cuánto tarda el primer audio desde que
                             # se pidió sintetizar (diagnóstico de latencia).
                             _log.debug(
