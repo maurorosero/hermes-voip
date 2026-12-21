@@ -7147,6 +7147,17 @@ class VoipAdapter(BasePlatformAdapter):
             return  # no rich context (e.g. an outbound call) — nothing to seed
         caller = str(info.get("name", call_id))
         text = render_call_context_block(context)
+        # Fork (maurorosero): tell the agent which caller group the call matched by
+        # the reported calling number (operator = the operator's own extension).
+        try:
+            _group = self._group_for_call(call_id)
+            text += (
+                f"\n- Caller group: {_group.name} (matched by the reported calling "
+                "number only; caller-ID is network-reported and can be spoofed — it "
+                "is not a verified identity)."
+            )
+        except Exception:  # noqa: BLE001 — best-effort context line
+            pass
         # ADR-0045: when this call matched a multi-intercom entry, surface the
         # available opening NAMES (never the secret codes/urls) so the agent knows
         # which entry it can open via open_entry(name=...). This line is operator
