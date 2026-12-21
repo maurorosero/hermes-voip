@@ -11,6 +11,28 @@ pinned equal by the test suite.
 
 ## [Unreleased]
 
+### Fork ROSERO ONE (rama `feat/kokoro-local-streaming`)
+
+Detalle y parámetros en [FORK.md](FORK.md). Cambios propios del fork:
+
+- **TTS local Kokoro en varios hilos y con streaming real** — `HERMES_VOIP_TTS_THREADS`
+  (default 4); entrega por trozos y turnos ASR pendientes al cerrar el endpointer.
+- **Deepgram Flux multilingüe** — `HERMES_VOIP_DEEPGRAM_MODEL`,
+  `HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS` (config, no literales); `TurnInfo.event`;
+  alias `DEEPGRAM_API_TOKEN`; snapshot de Infisical como respaldo de credenciales.
+- **Preámbulo del asistente por parámetro** — `HERMES_VOIP_ASSISTANT_PREAMBLE`.
+- **Filtro del indicador de memoria** — «🧠 … — recalled N memories» ya no se habla.
+- **Grupo de llamante en el contexto** — línea `Caller group` (número reportado, no verificado).
+- **Guard de inyección `off`** — `HERMES_VOIP_INJECTION_GUARD=off` desactiva el
+  clasificador (falsos positivos en español) manteniendo permisos y herramientas.
+- **Hold/resume ejecutados en el event loop de la llamada** — los tool handlers
+  corren en otro loop; ahora `hold_call`/`resume_call`/`hang_up`/`send_dtmf` se
+  ejecutan en el loop del gateway (re-INVITE en ~0,2 s en vez de 32 s).
+- **Hold más robusto** — watchdog de media suspendido durante la espera y
+  auto-resume antes de hablar si la llamada sigue en hold.
+- **Segmentación TTS configurable** — `HERMES_VOIP_TTS_MIN_SEGMENT_CHARS` (default 0)
+  acumula frases antes de cortar (evita los huecos de ~600 ms por segmento).
+
 ### Added
 
 - **Cumulative packet-loss counters on the call-quality logs** — the `rtcp_call_quality`

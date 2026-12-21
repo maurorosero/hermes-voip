@@ -1,5 +1,7 @@
 # hermes-voip — give your Hermes agent a phone number
 
+> **Fork ROSERO ONE** (rama `feat/kokoro-local-streaming`): ver [FORK.md](FORK.md) — cambios, parámetros y cómo actualizar desde upstream.
+
 **Your [Hermes](https://hermes-agent.nousresearch.com/) assistant, now on the phone.**
 `hermes-voip` lets your agent **answer calls** and **make calls** — a real, two-way spoken
 conversation, not a phone tree. Someone rings; your agent picks up, listens, and talks back in
