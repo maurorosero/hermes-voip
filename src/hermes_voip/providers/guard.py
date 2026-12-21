@@ -15,6 +15,7 @@ from enum import IntEnum
 from typing import Protocol, runtime_checkable
 
 __all__ = [
+    "AllowAllGuard",
     "GuardResult",
     "GuardVerdict",
     "InjectionGuard",
@@ -81,3 +82,22 @@ class InjectionGuard(Protocol):
         tool-policy gate (ADR-0004 ``policy``) — not the classifier alone.
         """
         ...
+
+
+class AllowAllGuard:
+    """Fork (maurorosero): guard disabled by parameter (``injection_guard=off``).
+
+    The bundled English DeBERTa classifier false-positives ordinary Spanish turns
+    (e.g. "dime dónde estoy") and refused the operator; selecting ``off`` wires
+    this no-op guard (every turn ALLOW, score 0.0). Tool policy/privilege gates
+    remain in force — this only removes the classifier layer.
+    """
+
+    async def screen(self, text: str, *, call_id: str) -> GuardResult:
+        return GuardResult(
+            verdict=GuardVerdict.ALLOW,
+            normalized_text=text,
+            reasons=("guard disabled",),
+            degraded=False,
+            score=0.0,
+        )

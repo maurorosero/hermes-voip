@@ -237,6 +237,13 @@ def _make_elevenlabs_tts(config: MediaConfig) -> StreamingTTS:
     )
 
 
+def _make_off_guard(config: MediaConfig) -> InjectionGuard:
+    """Fork (maurorosero): guard disabled by parameter (injection_guard=off)."""
+    from hermes_voip.providers.guard import AllowAllGuard  # noqa: PLC0415
+
+    return AllowAllGuard()
+
+
 def _make_onnx_guard(config: MediaConfig) -> InjectionGuard:
     """Build the in-process ONNX DeBERTa injection guard (ADR-0009)."""
     model_dir = config.injection_guard_model_dir
@@ -285,6 +292,7 @@ DEFAULT_TTS_FACTORIES: Mapping[str, TtsFactory] = MappingProxyType(
 DEFAULT_GUARD_FACTORIES: Mapping[str, GuardFactory] = MappingProxyType(
     {
         "onnx": _make_onnx_guard,
+        "off": _make_off_guard,
     }
 )
 

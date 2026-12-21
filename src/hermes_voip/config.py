@@ -732,7 +732,7 @@ _ICE_TURN_PASSWORD_KEY = "HERMES_VOIP_ICE_TURN_PASSWORD"  # noqa: S105
 _INJECTION_GUARD_KEY = "HERMES_VOIP_INJECTION_GUARD"
 _INJECTION_GUARD_MODEL_DIR_KEY = "HERMES_VOIP_INJECTION_GUARD_MODEL_DIR"
 _DEFAULT_INJECTION_GUARD = "onnx"
-_INJECTION_GUARDS = frozenset({"onnx", "sidecar"})
+_INJECTION_GUARDS = frozenset({"onnx", "sidecar", "off"})
 
 # DTMF (ADR-0010/0034). Default `auto` negotiates RFC 4733 from the offer, else falls
 # to the in-band last resort on a G.711 call. All four ADR-0010 mechanisms are now
