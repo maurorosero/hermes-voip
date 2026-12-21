@@ -1434,43 +1434,66 @@ class CallLoop:
                     yield item
 
             prev_text = ""
-            async for transcript in self._asr.stream(_audio_iter()):
-                if transcript.text != prev_text:
-                    _log.debug("asr: hypothesis %r", transcript.text)
-                    prev_text = transcript.text
-                if transcript.is_final:
-                    # Check the endpointer's end-of-turn counter (ADR-0008): the
-                    # recogniser always returns end_of_turn=False; the endpointer
-                    # increments _eot_count when trailing silence fires. We
-                    # consume one count (non-blocking) per is_final — each
-                    # decrement matches exactly one endpointer fire, so N fires
-                    # yield N turns (W2 fix: was asyncio.Event which is boolean
-                    # and collapses multiple fires before the first is_final).
-                    # Both tasks are on the same event loop: no lock needed
-                    # (asyncio is single-threaded; there is no yield between the
-                    # read and the write).
-                    eot_from_endpointer: bool
-                    if _eot_count > 0:
+            pendiente = ""  # fork: final(es) a la espera del cierre del endpointer
+
+            async def _volcar_pendiente() -> None:
+                """Entrega el turno cuando el endpointer cierra DESPUÉS del final.
+
+                El recognizer puede emitir ``is_final`` antes de que el endpointer
+                cuente el silencio; en ese caso el contador era 0 y el turno se
+                quedaba sin entregar (se perdía). Este vigilante entrega el texto
+                acumulado en cuanto aparece el cierre.
+                """
+                nonlocal _eot_count, pendiente
+                while True:
+                    await asyncio.sleep(0.15)
+                    if _eot_count > 0 and pendiente.strip():
                         _eot_count -= 1
-                        eot_from_endpointer = True
-                    else:
-                        eot_from_endpointer = False
-                    if eot_from_endpointer or transcript.end_of_turn:
-                        _log.debug(
-                            "asr: delivering turn %r (eot_endpointer=%s, eot_asr=%s)",
-                            transcript.text,
-                            eot_from_endpointer,
-                            transcript.end_of_turn,
-                        )
+                        texto = pendiente.strip()
+                        pendiente = ""
+                        _log.debug("asr: delivering pending turn %r", texto)
+                        await transcript_q.put(texto)
+
+            _vigilante = asyncio.create_task(_volcar_pendiente())
+            try:
+                async for transcript in self._asr.stream(_audio_iter()):
+                    if transcript.text != prev_text:
+                        _log.debug("asr: hypothesis %r", transcript.text)
+                        prev_text = transcript.text
+                    if transcript.is_final:
+                        # Fork: acumular los finales que llegan antes del cierre.
                         if transcript.text.strip():
-                            await transcript_q.put(transcript.text)
+                            pendiente = (pendiente + " " + transcript.text).strip()
+                        # Check the endpointer's end-of-turn counter (ADR-0008):
+                        # when trailing silence fires we consume one count and
+                        # deliver the text accumulated so far.
+                        eot_from_endpointer: bool
+                        if _eot_count > 0:
+                            _eot_count -= 1
+                            eot_from_endpointer = True
                         else:
-                            # The caller endpointed on real speech we could not
-                            # transcribe: they are NOT silent. Drop the empty turn from
-                            # delivery (no phantom turn, #269) but reprompt them to
-                            # repeat, and mark caller activity so the silence watchdog
-                            # does not ALSO fire "Are you still there?" (item 1282).
-                            self._on_untranscribed_turn()
+                            eot_from_endpointer = False
+                        if eot_from_endpointer or transcript.end_of_turn:
+                            texto = pendiente.strip()
+                            _log.debug(
+                                "asr: delivering turn %r (eot_endpointer=%s, eot_asr=%s)",
+                                texto,
+                                eot_from_endpointer,
+                                transcript.end_of_turn,
+                            )
+                            if texto:
+                                pendiente = ""
+                                await transcript_q.put(texto)
+                            else:
+                                # The caller endpointed on real speech we could
+                                # not transcribe: they are NOT silent. Drop the
+                                # empty turn from delivery (no phantom turn,
+                                # #269) but reprompt them to repeat, and mark
+                                # caller activity so the silence watchdog does
+                                # not ALSO fire "Are you still there?" (item 1282).
+                                self._on_untranscribed_turn()
+            finally:
+                _vigilante.cancel()
             await transcript_q.put(_END_OF_STREAM)
 
         async def _delivery() -> None:

@@ -20,6 +20,7 @@ model directory and exercised by a separate, weight-gated smoke test.
 from __future__ import annotations
 
 import importlib
+import os
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Protocol, runtime_checkable
@@ -301,6 +302,10 @@ class _SherpaSynthesizer:
         sherpa_onnx = _load_sherpa_onnx()
 
         base = Path(model_dir)
+        try:
+            hilos = max(1, min(int(os.environ.get("HERMES_VOIP_TTS_THREADS", "4")), 16))
+        except ValueError:
+            hilos = 4
         config = sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(
                 kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
@@ -309,7 +314,7 @@ class _SherpaSynthesizer:
                     tokens=str(base / "tokens.txt"),
                     data_dir=str(base / "espeak-ng-data"),
                 ),
-                num_threads=1,
+                num_threads=hilos,
             ),
             max_num_sentences=1,
         )
@@ -318,24 +323,54 @@ class _SherpaSynthesizer:
         self._sid = sid
 
     def synthesize(self, text: str, stop: Callable[[], bool]) -> Iterator[bytes]:
-        """Synthesise ``text``, yielding PCM16-LE chunks until done or stopped."""
+        """Synthesise ``text``, yielding PCM16-LE chunks as they are produced.
+
+        Fork (maurorosero): the upstream implementation ran
+        ``OfflineTts.generate()`` synchronously and only drained the chunk queue
+        after it returned, so no audio could start playing until the whole
+        sentence was synthesised (~12 s per sentence on a 1-thread CPU). Here
+        the blocking native call runs on its own worker thread and the consumer
+        yields each callback chunk the moment it is produced, so playback
+        starts with the first sentence instead of after the last.
+        """
         import queue  # noqa: PLC0415 - lazy import, real-backend path only
 
-        chunks: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        chunks: queue.Queue[bytes | None] = queue.Queue()
+        cancelado = threading.Event()
 
         def _on_chunk(samples: object, _progress: float) -> int:
-            if stop():
+            if cancelado.is_set() or stop():
                 return 0  # sherpa-onnx stop: cancel synthesis at this boundary
             chunks.put(pcm16_from_float32(samples))
             return 1  # keep generating
 
-        # generate() blocks until synthesis finishes, invoking _on_chunk inline;
-        # it returns on the worker thread this Synthesizer runs on, so draining
-        # the queue afterwards yields every chunk produced before a stop.
-        self._tts.generate(text, sid=self._sid, speed=self._speed, callback=_on_chunk)
-        chunks.put(None)
-        while (item := chunks.get()) is not None:
-            yield item
+        def _correr() -> None:
+            try:
+                self._tts.generate(
+                    text, sid=self._sid, speed=self._speed, callback=_on_chunk
+                )
+            finally:
+                chunks.put(None)
+
+        hilo = threading.Thread(
+            target=_correr, name="hermes-voip-kokoro", daemon=True
+        )
+        hilo.start()
+        try:
+            while True:
+                try:
+                    item = chunks.get(timeout=0.2)
+                except queue.Empty:
+                    if stop() or not hilo.is_alive():
+                        break
+                    continue
+                if item is None:
+                    break
+                yield item
+                if stop():
+                    break
+        finally:
+            cancelado.set()
 
 
 # Structural conformance to the ADR-0004 seam, enforced by mypy and the
