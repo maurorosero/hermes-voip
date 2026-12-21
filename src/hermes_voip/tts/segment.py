@@ -119,7 +119,12 @@ class SentenceAggregator:
         ``flush``) rather than firing on a maybe-incomplete token.
         """
         buffer = self._buffer
-        clause_ok = not self._emitted_first and self._first_segment_max_chars > 0
+        # Fork (maurorosero): clause splitting applied to EVERY segment, not only
+        # the first. Upstream only allowed a comma/semicolon/colon cut before the
+        # first segment; later sentences waited for the full stop, so a 45-char
+        # reply was synthesised as one block (~6.5 s first audio at 4 threads).
+        # Each segment is now cut at the first clause within the cap.
+        clause_ok = self._first_segment_max_chars > 0
         for index, char in enumerate(buffer):
             if char in _TERMINATORS:
                 end = self._terminator_end(index)

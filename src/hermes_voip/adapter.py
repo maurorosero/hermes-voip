@@ -1132,6 +1132,11 @@ class VoipAdapter(BasePlatformAdapter):
         self._dtmf_confirmations: dict[str, ArmedConfirmation] = {}
         # Per-call metadata: {call_id → {name, remote_uri, type, ended}}
         self._call_info: dict[str, dict[str, object]] = {}
+        # Fork (maurorosero): rendered inbound call-context block awaiting the
+        # caller's first real turn. Upstream injected it as its own internal
+        # message, which ran a full 505-char LLM turn (~12 s) at call start and
+        # made the caller's first turn wait behind it.
+        self._pending_call_context: dict[str, str] = {}
         # FIFO of ENDED Call-IDs (CWE-400, _MAX_ENDED_CALL_INFO): _call_info entries are
         # retained after end for send() late-reply suppression, so reap the oldest ended
         # entry once the cap is exceeded — a live call's entry is never in this FIFO.
@@ -1496,6 +1501,7 @@ class VoipAdapter(BasePlatformAdapter):
         self._admission_start.clear()
         self._call_duration_exceeded.clear()
         self._call_info.clear()
+        self._pending_call_context.clear()
         self._ended_call_order.clear()
 
         manager = self._manager
@@ -7148,27 +7154,16 @@ class VoipAdapter(BasePlatformAdapter):
                 f"named entries with open_entry(name=...): {names}. Open one ONLY for "
                 "a legitimate, expected visitor.]"
             )
-        try:
-            # ADR-0035: the rich call-context seed lands on the call's channel so it
-            # shares the same session as the turns it precedes.
-            source = self._call_source(
-                call_id,
-                chat_name=caller,
-                user_id=call_id,
-                user_name="system",
-            )
-            event = MessageEvent(
-                text=text,
-                message_type=MessageType.VOICE,
-                source=source,
-                media_urls=[],
-                internal=True,
-            )
-            await self.handle_message(event)
-        except Exception as exc:  # noqa: BLE001 — best-effort seed; never strand the call
-            _log.warning(
-                "call %s: failed to inject call-context first turn: %s", call_id, exc
-            )
+        # Fork (maurorosero): the rendered block is stored, not injected as an
+        # internal message. Upstream sent it as its own turn, which ran a full
+        # agent LLM turn (~12 s here) at call start and made the caller's first
+        # real turn wait behind it. The block now rides on that first turn.
+        self._pending_call_context[call_id] = text
+        _log.debug(
+            "call %s: call context queued for first turn (%d chars)",
+            call_id,
+            len(text),
+        )
 
     async def _report_outbound_result(
         self, call_id: str, reason: CallEndReason
@@ -7441,12 +7436,14 @@ class VoipAdapter(BasePlatformAdapter):
             and mc.tts_provider == "elevenlabs"
             and model_supports_audio_tags(mc.tts_model or "")
         )
+        call_context = self._pending_call_context.pop(call_id, None)
         spotlighted = _spotlight_turn(
             group,
             caller_name,
             text,
             objective=objective,
             v3_audio_tags=v3_audio_tags,
+            call_context=call_context,
         )
 
         # ADR-0035: route the turn to the caller-group's CHANNEL (a Hermes platform
@@ -8763,6 +8760,7 @@ def _spotlight_turn(
     *,
     objective: str | None = None,
     v3_audio_tags: bool = False,
+    call_context: str | None = None,
 ) -> str:
     """Wrap a remote-party turn with the per-group persona + an untrusted-data block.
 
@@ -8814,6 +8812,11 @@ def _spotlight_turn(
             "report_call_result tool to record the outcome for the operator "
             "before you hang up.\n"
         )
+    # Fork (maurorosero): the inbound call-context block (already rendered and
+    # labelled untrusted/spoofable by render_call_context_block) rides on the
+    # first real turn instead of triggering a separate agent turn at call start.
+    if call_context:
+        framing += f"{call_context}\n"
     # ADR-0068: append the audio-tag encouragement ONLY on a v3-family TTS (the
     # gate is two-sided — non-v3 omits this AND strips stray tags at the TTS seam).
     # It is trusted delivery guidance for ANY persona, so it is added after the

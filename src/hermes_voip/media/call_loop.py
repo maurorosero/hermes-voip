@@ -1435,6 +1435,7 @@ class CallLoop:
 
             prev_text = ""
             pendiente = ""  # fork: final(es) a la espera del cierre del endpointer
+            ultimo_final = ""  # fork: no repetir un final identico repetido
 
             async def _volcar_pendiente() -> None:
                 """Entrega el turno cuando el endpointer cierra DESPUÉS del final.
@@ -1444,13 +1445,14 @@ class CallLoop:
                 quedaba sin entregar (se perdía). Este vigilante entrega el texto
                 acumulado en cuanto aparece el cierre.
                 """
-                nonlocal _eot_count, pendiente
+                nonlocal _eot_count, pendiente, ultimo_final
                 while True:
                     await asyncio.sleep(0.15)
                     if _eot_count > 0 and pendiente.strip():
                         _eot_count -= 1
                         texto = pendiente.strip()
                         pendiente = ""
+                        ultimo_final = ""
                         _log.debug("asr: delivering pending turn %r", texto)
                         await transcript_q.put(texto)
 
@@ -1462,8 +1464,10 @@ class CallLoop:
                         prev_text = transcript.text
                     if transcript.is_final:
                         # Fork: acumular los finales que llegan antes del cierre.
-                        if transcript.text.strip():
-                            pendiente = (pendiente + " " + transcript.text).strip()
+                        _txt = transcript.text.strip()
+                        if _txt and _txt != ultimo_final:
+                            ultimo_final = _txt
+                            pendiente = (pendiente + " " + _txt).strip()
                         # Check the endpointer's end-of-turn counter (ADR-0008):
                         # when trailing silence fires we consume one count and
                         # deliver the text accumulated so far.
@@ -1483,6 +1487,7 @@ class CallLoop:
                             )
                             if texto:
                                 pendiente = ""
+                                ultimo_final = ""
                                 await transcript_q.put(texto)
                             else:
                                 # The caller endpointed on real speech we could
@@ -1716,6 +1721,7 @@ class CallLoop:
         # so the synthesiser emits the negotiated rate (ADR-0022) — no wideband
         # thrown away, no needless G.711 resample. The engine still reconciles any
         # off-rate frames (e.g. Kokoro's fixed 24 kHz) to the wire rate.
+        self._speak_started_at = monotonic()
         stream = self._tts.synthesize(
             _sanitize_iter(text),
             self._voice,
@@ -2248,6 +2254,13 @@ class CallLoop:
                         # at its delay boundary to detect dead air (don't fire while
                         # any agent audio — reply, greeting, or tone — is playing).
                         self._tts_audio_active = True
+                        if first_frame_pending:
+                            # Fork: medir cuánto tarda el primer audio desde que
+                            # se pidió sintetizar (diagnóstico de latencia).
+                            _log.debug(
+                                "tts: first frame after %.0f ms",
+                                (monotonic() - getattr(self, "_speak_started_at", monotonic())) * 1000.0,
+                            )
                         if first_frame_pending and on_first_frame is not None:
                             on_first_frame()
                             first_frame_pending = False
@@ -2290,6 +2303,7 @@ class CallLoop:
         """
         greeting = sanitize_for_speech(self._greeting)
         _log.info("greeting: synthesising %d chars", len(greeting))
+        self._speak_started_at = monotonic()
 
         async def _single_chunk() -> AsyncIterator[str]:
             yield greeting
