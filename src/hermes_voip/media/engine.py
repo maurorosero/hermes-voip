@@ -2121,7 +2121,11 @@ class RtpMediaTransport:
         # call re-arms the deadline on every datagram. ``None`` when the watchdog is
         # off (``_media_timeout_secs <= 0``) — the legacy stop/BYE-only behaviour.
         watchdog_task: asyncio.Task[None] | None = None
-        if self._media_timeout_secs > 0:
+        # Fork (maurorosero): while the caller is on hold (re-INVITE sendonly) the
+        # far end sends no RTP to us — arming the inactivity watchdog would kill
+        # the call as MEDIA_TIMEOUT mid-hold. Suspend it; it re-arms on the first
+        # datagram after resume/unhold.
+        if self._media_timeout_secs > 0 and not self.on_hold:
             watchdog_task = asyncio.ensure_future(
                 self._watchdog_sleep(self._media_timeout_secs)
             )

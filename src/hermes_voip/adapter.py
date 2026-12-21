@@ -1707,6 +1707,20 @@ class VoipAdapter(BasePlatformAdapter):
         async def _single_chunk() -> AsyncIterator[str]:
             yield text
 
+        # Fork (maurorosero): if the agent answers while the caller is still on
+        # hold, come back first — otherwise the reply is gated out and the caller
+        # only hears the hold music. Best-effort: a failed resume still attempts
+        # the reply and is logged.
+        session = self._call_sessions.get(chat_id)
+        if session is not None and not session.ended and session.on_hold:
+            _log.info(
+                "reply for %s while the caller is on hold — resuming first", chat_id
+            )
+            try:
+                await self._run_on_call_loop(chat_id, session.unhold())
+            except Exception as exc:  # noqa: BLE001 — logged, reply attempted anyway
+                _log.warning("auto-resume before reply failed for %s: %s", chat_id, exc)
+
         try:
             await loop.speak(_single_chunk())
         except Exception as exc:  # noqa: BLE001 — surface as failure, never swallow
