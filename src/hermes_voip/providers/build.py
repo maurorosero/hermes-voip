@@ -152,7 +152,11 @@ def _make_deepgram_asr(config: MediaConfig) -> StreamingASR:
     api_key = config.deepgram_api_key or ""
     from hermes_voip.stt.deepgram import DeepgramASR  # noqa: PLC0415
 
-    return DeepgramASR(api_key)
+    return DeepgramASR(
+        api_key,
+        model=config.deepgram_model,
+        language_hints=config.deepgram_language_hints,
+    )
 
 
 def _make_sherpa_kokoro_tts(config: MediaConfig) -> StreamingTTS:

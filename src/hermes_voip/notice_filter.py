@@ -138,6 +138,18 @@ def is_interruption_ack(content: str) -> bool:
     return bool(_INTERRUPTION_ACK_RE.search(content))
 
 
+# Fork (maurorosero): Hermes' memory-recall indicator ("🧠 Holographic — recalled 2
+# memories") is emitted through the agent's status callback; on a live call it reached
+# send() and was SPOKEN to the caller. Recognise that status family and drop it.
+_RECALL_SEGMENT = r"\S+ [^\n]{0,60}?— recalled (?:1 memory|\d+ memories|relevant memory)"
+_MEMORY_RECALL_RE = re.compile(rf"^(?:{_RECALL_SEGMENT})(?:\s{{2,}}{_RECALL_SEGMENT})*$")
+
+
+def is_memory_recall_indicator(content: str) -> bool:
+    """True for the agent's memory-recall status line (never spoken on a call)."""
+    return bool(_MEMORY_RECALL_RE.match(content.strip()))
+
+
 def is_internal_system_notice(content: str) -> bool:
     """Return ``True`` when ``content`` is a gateway-internal system notice.
 
@@ -156,4 +168,8 @@ def is_internal_system_notice(content: str) -> bool:
     the ``/sethome`` command, or interrupting/queuing as ordinary words is not a
     notice and passes through unchanged.
     """
-    return bool(_NO_HOME_CHANNEL_RE.search(content)) or is_interruption_ack(content)
+    return (
+        bool(_NO_HOME_CHANNEL_RE.search(content))
+        or is_interruption_ack(content)
+        or is_memory_recall_indicator(content)
+    )

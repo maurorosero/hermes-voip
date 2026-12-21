@@ -216,6 +216,9 @@ _MAX_TTS_STREAMING_LATENCY = 4
 # never logged (see MediaConfig repr-suppressed fields).
 _ELEVENLABS_API_KEY = "ELEVENLABS_API_KEY"
 _DEEPGRAM_API_KEY = "DEEPGRAM_API_KEY"
+# Fork (maurorosero): Deepgram model + language hints as config (no hardcoded model).
+_DEEPGRAM_MODEL_KEY = "HERMES_VOIP_DEEPGRAM_MODEL"
+_DEEPGRAM_LANGUAGE_HINTS_KEY = "HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS"
 _CARTESIA_API_KEY = "HERMES_VOIP_CARTESIA_API_KEY"
 # A selected cloud provider must have its key set (fail-fast, ADR-0006/0007).
 _STT_REQUIRED_KEY = {"deepgram": _DEEPGRAM_API_KEY}
@@ -1135,6 +1138,9 @@ class MediaConfig:
     # languages without a built-in phrase set fall back to the English default.
     # Defaulted so existing direct constructions stay valid.
     language: str = _DEFAULT_LANGUAGE
+    # Fork (maurorosero): parametros del proveedor Deepgram (antes fijos en codigo).
+    deepgram_model: str | None = None
+    deepgram_language_hints: tuple[str, ...] = ()
     # Dead-air comfort filler (ADR-0030, extended ADR-0054). ON by default (the
     # operator wants a slow turn to never leave the caller in silence). When on, the
     # call loop emits a short natural filler ("One moment please.") on the gap after
@@ -1780,6 +1786,12 @@ def load_media_config(env: Mapping[str, str]) -> MediaConfig:
     return MediaConfig(
         stt_provider=_value_lower(env, _STT_PROVIDER_KEY) or _DEFAULT_STT_PROVIDER,
         stt_model_dir=_optional(env, _STT_MODEL_DIR_KEY),
+        deepgram_model=_optional(env, _DEEPGRAM_MODEL_KEY),
+        deepgram_language_hints=tuple(
+            h.strip()
+            for h in (_optional(env, _DEEPGRAM_LANGUAGE_HINTS_KEY) or "").split(",")
+            if h.strip()
+        ),
         tts_provider=tts_provider,
         tts_model=_optional(env, _TTS_MODEL_KEY),
         tts_voice=_optional(env, _TTS_VOICE_KEY),

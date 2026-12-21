@@ -65,17 +65,19 @@ _FLUX_ENDPOINT: Final[str] = (
 )
 
 
-def _flux_endpoint() -> str:
-    """Build the Flux listen URL from the optional model/language-hint env vars."""
-    import os  # noqa: PLC0415 - fork addition, read at connect time
+def _flux_endpoint(
+    model: str | None = None, language_hints: tuple[str, ...] = ()
+) -> str:
+    """Build the Flux listen URL from the configured model and language hints.
 
-    modelo = (os.environ.get("HERMES_VOIP_DEEPGRAM_MODEL") or "flux-general-multi").strip()
-    q = f"wss://api.deepgram.com/v2/listen?encoding=mulaw&sample_rate=8000&model={modelo}"
-    if modelo == "flux-general-multi":
-        raw = os.environ.get("HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS") or "es,en"
-        for hint in (h.strip() for h in raw.split(",")):
-            if hint:
-                q += f"&language_hint={hint}"
+    Fork (maurorosero): model and hints come from MediaConfig (env), not literals.
+    """
+    q = _FLUX_ENDPOINT
+    if model:
+        q += f"&model={model}"
+    for hint in language_hints:
+        if hint:
+            q += f"&language_hint={hint}"
     return q
 
 # Flux event "type" values that carry a transcript hypothesis. EndOfTurn and its
@@ -120,7 +122,14 @@ type _Connect = Callable[[], _FluxSocket]
 class DeepgramASR:
     """Deepgram Flux streaming recogniser implementing ``StreamingASR``."""
 
-    def __init__(self, api_key: str, *, connect: _Connect | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        connect: _Connect | None = None,
+        model: str | None = None,
+        language_hints: tuple[str, ...] = (),
+    ) -> None:
         """Create the fallback recogniser.
 
         Args:
@@ -138,6 +147,8 @@ class DeepgramASR:
             msg = "DeepgramASR requires a non-empty api_key"
             raise ValueError(msg)
         self._api_key = api_key
+        self._model = model
+        self._language_hints = language_hints
         self._connect: _Connect = connect or self._default_connect
 
     @property
@@ -170,7 +181,7 @@ class DeepgramASR:
             "websockets.asyncio.client"
         )
         opener = client.connect(
-            _flux_endpoint(),
+            _flux_endpoint(self._model, self._language_hints),
             additional_headers={"Authorization": f"Token {self._api_key}"},
         )
         return _FluxConnection(opener)

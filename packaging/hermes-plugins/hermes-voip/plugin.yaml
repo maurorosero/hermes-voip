@@ -140,6 +140,13 @@ optional_env:
   - name: HERMES_VOIP_STT_PROVIDER
     description: "STT backend: sherpa-onnx (default) or deepgram."
     prompt: "STT provider"
+  - name: HERMES_VOIP_ASSISTANT_PREAMBLE
+    description: "Override of the assistant persona preamble (operator wording lives in config, not code)."
+    prompt: "Assistant persona preamble"
+  - name: HERMES_VOIP_TTS_THREADS
+    default: "1"
+    description: "CPU threads for the local sherpa-kokoro TTS engine (default 1)."
+    prompt: "TTS threads"
   - name: HERMES_VOIP_DEEPGRAM_MODEL
     default: "flux-general-multi"
     description: "Deepgram Flux model (default: flux-general-multi, multilingual)."

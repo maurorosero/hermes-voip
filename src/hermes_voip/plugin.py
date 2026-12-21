@@ -103,6 +103,8 @@ _EXTRA_ENV_KEYS: frozenset[str] = frozenset({"DEEPGRAM_API_KEY", "ELEVENLABS_API
 _KNOWN_ENV_KEYS: frozenset[str] = frozenset(
     {
         "DEEPGRAM_API_KEY",
+        "HERMES_VOIP_ASSISTANT_PREAMBLE",
+        "HERMES_VOIP_TTS_THREADS",
         "HERMES_VOIP_DEEPGRAM_MODEL",
         "HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS",
         "ELEVENLABS_API_KEY",
