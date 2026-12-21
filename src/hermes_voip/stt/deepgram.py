@@ -56,9 +56,27 @@ __all__ = ["DeepgramASR"]
 _log = logging.getLogger(__name__)
 
 # Deepgram Flux WebSocket endpoint + native telephony framing (mu-law @ 8 kHz).
+# Fork (maurorosero): upstream pinned flux-general-en with no language control, so
+# Spanish came out as babble. The model and language hints are now read from env
+# (HERMES_VOIP_DEEPGRAM_MODEL, HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS), defaulting to
+# the multilingual Flux model biased to Spanish + English.
 _FLUX_ENDPOINT: Final[str] = (
     "wss://api.deepgram.com/v2/listen?encoding=mulaw&sample_rate=8000"
 )
+
+
+def _flux_endpoint() -> str:
+    """Build the Flux listen URL from the optional model/language-hint env vars."""
+    import os  # noqa: PLC0415 - fork addition, read at connect time
+
+    modelo = (os.environ.get("HERMES_VOIP_DEEPGRAM_MODEL") or "flux-general-multi").strip()
+    q = f"wss://api.deepgram.com/v2/listen?encoding=mulaw&sample_rate=8000&model={modelo}"
+    if modelo == "flux-general-multi":
+        raw = os.environ.get("HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS") or "es,en"
+        for hint in (h.strip() for h in raw.split(",")):
+            if hint:
+                q += f"&language_hint={hint}"
+    return q
 
 # Flux event "type" values that carry a transcript hypothesis. EndOfTurn and its
 # speculative EagerEndOfTurn variant are turn boundaries; Update is interim.
@@ -152,7 +170,7 @@ class DeepgramASR:
             "websockets.asyncio.client"
         )
         opener = client.connect(
-            _FLUX_ENDPOINT,
+            _flux_endpoint(),
             additional_headers={"Authorization": f"Token {self._api_key}"},
         )
         return _FluxConnection(opener)
@@ -314,7 +332,11 @@ def _parse_flux_frame(raw: bytes | str) -> tuple[str, str] | None:
         return None
 
     text = event.get("transcript", "")
-    event_type = event.get("type", "")
+    # Fork (maurorosero): Deepgram Flux v2 emits {"type":"TurnInfo","event":"Update"|
+    # "EndOfTurn"|"StartOfTurn",...}; upstream read only "type" and would see
+    # "TurnInfo" (matched nothing, dropping every transcript). Prefer "event", keep
+    # the old {"type":"Update"} shape working.
+    event_type = event.get("event") or event.get("type", "")
 
     # Guard: both fields must be strings for the subsequent comparisons to be
     # meaningful.  A non-string "type" (e.g. integer) is not a valid Flux event.

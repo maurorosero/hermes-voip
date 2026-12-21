@@ -103,6 +103,8 @@ _EXTRA_ENV_KEYS: frozenset[str] = frozenset({"DEEPGRAM_API_KEY", "ELEVENLABS_API
 _KNOWN_ENV_KEYS: frozenset[str] = frozenset(
     {
         "DEEPGRAM_API_KEY",
+        "HERMES_VOIP_DEEPGRAM_MODEL",
+        "HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS",
         "ELEVENLABS_API_KEY",
         "HERMES_SIP_DEFAULT_EXTENSION",
         "HERMES_SIP_DTMF_INBAND_ENABLED",
@@ -366,6 +368,10 @@ def _env_enablement() -> dict[str, str]:
             value = snapshot.get(key)
             if value:
                 seed[key] = value
+        # Fork: en Infisical la credencial de Deepgram vive como DEEPGRAM_API_TOKEN;
+        # el plugin la busca como DEEPGRAM_API_KEY. Se copia si falta.
+        if not seed.get("DEEPGRAM_API_KEY") and snapshot.get("DEEPGRAM_API_TOKEN"):
+            seed["DEEPGRAM_API_KEY"] = snapshot["DEEPGRAM_API_TOKEN"]
     _warn_unknown_env_keys(seed)
     return seed
 

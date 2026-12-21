@@ -140,6 +140,14 @@ optional_env:
   - name: HERMES_VOIP_STT_PROVIDER
     description: "STT backend: sherpa-onnx (default) or deepgram."
     prompt: "STT provider"
+  - name: HERMES_VOIP_DEEPGRAM_MODEL
+    default: "flux-general-multi"
+    description: "Deepgram Flux model (default: flux-general-multi, multilingual)."
+    prompt: "Deepgram Flux model"
+  - name: HERMES_VOIP_DEEPGRAM_LANGUAGE_HINTS
+    default: "es,en"
+    description: "Comma-separated language_hint values for flux-general-multi (default: es,en)."
+    prompt: "Deepgram language hints"
   - name: DEEPGRAM_API_KEY
     description: "Deepgram API key — required only when HERMES_VOIP_STT_PROVIDER=deepgram (or TTS aura2)."
     prompt: "Deepgram API key"

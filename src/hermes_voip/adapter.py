@@ -1285,6 +1285,9 @@ class VoipAdapter(BasePlatformAdapter):
             _snap = _hermes_secret_snapshot()
             if _snap.get("DEEPGRAM_API_KEY"):
                 extra = {**extra, "DEEPGRAM_API_KEY": _snap["DEEPGRAM_API_KEY"]}
+            elif _snap.get("DEEPGRAM_API_TOKEN"):
+                # Fork: en Infisical está como DEEPGRAM_API_TOKEN.
+                extra = {**extra, "DEEPGRAM_API_KEY": _snap["DEEPGRAM_API_TOKEN"]}
         self._extra = extra
         gateway_cfg = load_gateway_config(extra)
         media_cfg = load_media_config(extra)
