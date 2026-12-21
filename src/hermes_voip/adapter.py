@@ -1117,6 +1117,9 @@ class VoipAdapter(BasePlatformAdapter):
 
         # Per-call state: {call_id → CallLoop}
         self._call_loops: dict[str, CallLoop] = {}
+        # Fork (maurorosero): the event loop that owns each live call (see
+        # _run_on_call_loop — tool handlers run in another loop).
+        self._call_loop_events: dict[str, asyncio.AbstractEventLoop] = {}
         # Per-call CONCRETE media engine: {call_id → RtpMediaTransport} (#432,
         # ADR-0106). Registered alongside _call_loops in _run_call_loop and dropped in
         # _teardown_call. hang_up_call reaches the concrete engine here to flush its
@@ -1508,6 +1511,7 @@ class VoipAdapter(BasePlatformAdapter):
             await asyncio.gather(*tasks, return_exceptions=True)
         self._call_tasks.clear()
         self._call_loops.clear()
+        self._call_loop_events.clear()
         self._call_engines.clear()
         self._dtmf_confirmations.clear()
         self._call_sessions.clear()
@@ -5804,6 +5808,7 @@ class VoipAdapter(BasePlatformAdapter):
             call_progress_callback=call_progress_callback,
         )
         self._call_loops[call_id] = call_loop
+        self._call_loop_events[call_id] = asyncio.get_running_loop()
         # Register the concrete engine so hang_up_call can flush its buffered outbound
         # tail before BYE (#432, ADR-0106); dropped with the loop in _teardown_call.
         self._call_engines[call_id] = engine
@@ -6221,6 +6226,7 @@ class VoipAdapter(BasePlatformAdapter):
             self._release_admission(call_id)
         if call_loop is None or self._call_loops.get(call_id) is call_loop:
             self._call_loops.pop(call_id, None)
+            self._call_loop_events.pop(call_id, None)
             # The concrete engine handle dies with the loop (#432, ADR-0106): gated on
             # the same loop-identity check so a superseding same-Call-ID task's engine
             # is not evicted.
@@ -6475,6 +6481,22 @@ class VoipAdapter(BasePlatformAdapter):
             owned.update(channel_for_group(group) for group in caller_groups.groups)
         return frozenset(owned)
 
+    async def _run_on_call_loop(self, call_id: str, coro: Awaitable[object]) -> object:
+        """Await ``coro`` on the event loop that owns the call (the gateway loop).
+
+        Fork (maurorosero): Hermes runs agent tool handlers in a worker-thread
+        event loop. The call's asyncio primitives (the SIP response queue, the
+        media TX lock) live on the gateway loop: awaiting them from another loop
+        never wakes the waiter (a re-INVITE response then waits the full 32 s
+        timeout) and a contended Lock raises "bound to a different event loop".
+        Marshal the whole call verb onto the owning loop.
+        """
+        loop = getattr(self, "_call_loop_events", {}).get(call_id)
+        if loop is None or loop.is_closed() or loop is asyncio.get_running_loop():
+            return await coro
+        cfut = asyncio.run_coroutine_threadsafe(coro, loop)
+        return await asyncio.wrap_future(cfut)
+
     async def hang_up_call(self, call_id: str) -> bool:
         """End ``call_id`` as a SOFT agent hangup (ADR-0026); return whether it ended.
 
@@ -6492,6 +6514,12 @@ class VoipAdapter(BasePlatformAdapter):
         session = self._call_sessions.get(call_id)
         if session is None or session.ended:
             return False
+        return await self._run_on_call_loop(  # type: ignore[return-value]
+            call_id, self._hang_up_call_on_loop(call_id, session)
+        )
+
+    async def _hang_up_call_on_loop(self, call_id: str, session: CallSession) -> bool:
+        """Body of :meth:`hang_up_call`, run on the call's own event loop."""
         # Mark BEFORE sending BYE so the loop's end (which the BYE triggers by
         # stopping media) is already classified as an agent hangup when teardown
         # runs — no race where teardown reads the flag before it is set.
@@ -6564,7 +6592,7 @@ class VoipAdapter(BasePlatformAdapter):
         if session is None or session.ended:
             return False
         _log.info("agent hold_call tool: holding call %s (re-INVITE sendonly)", call_id)
-        await session.hold()
+        await self._run_on_call_loop(call_id, session.hold())
         return True
 
     async def resume_call(self, call_id: str) -> bool:
@@ -6582,7 +6610,7 @@ class VoipAdapter(BasePlatformAdapter):
         _log.info(
             "agent resume_call tool: resuming call %s (re-INVITE sendrecv)", call_id
         )
-        await session.unhold()
+        await self._run_on_call_loop(call_id, session.unhold())
         return True
 
     async def send_dtmf_on_call(self, call_id: str, digits: str) -> bool:
@@ -6613,7 +6641,7 @@ class VoipAdapter(BasePlatformAdapter):
             len(digits),
             call_id,
         )
-        await session.send_dtmf(digits)
+        await self._run_on_call_loop(call_id, session.send_dtmf(digits))
         return True
 
     def _intercom_entry_for_call(self, call_id: str) -> IntercomEntry | None:
