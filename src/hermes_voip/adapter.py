@@ -1274,6 +1274,17 @@ class VoipAdapter(BasePlatformAdapter):
         # Gateway-base parity; VoIP has no server-side backlog to replay (#350).
         _ = is_reconnect
         extra = self.config.extra
+        # Fork (maurorosero): con el gateway multiplexado las credenciales de
+        # proveedor (Infisical) no están en os.environ. Si el seed no las trajo,
+        # se toman del snapshot de secretos de Hermes para este perfil.
+        if isinstance(extra, dict) and not extra.get("ELEVENLABS_API_KEY"):
+            _snap = _hermes_secret_snapshot()
+            if _snap.get("ELEVENLABS_API_KEY"):
+                extra = {**extra, "ELEVENLABS_API_KEY": _snap["ELEVENLABS_API_KEY"]}
+        if isinstance(extra, dict) and not extra.get("DEEPGRAM_API_KEY"):
+            _snap = _hermes_secret_snapshot()
+            if _snap.get("DEEPGRAM_API_KEY"):
+                extra = {**extra, "DEEPGRAM_API_KEY": _snap["DEEPGRAM_API_KEY"]}
         self._extra = extra
         gateway_cfg = load_gateway_config(extra)
         media_cfg = load_media_config(extra)
@@ -8695,6 +8706,23 @@ def _coerce_origin(value: object) -> tuple[str, str] | None:
         platform, chat_id = value
         return (platform, chat_id)
     return None
+
+
+def _hermes_secret_snapshot() -> dict[str, str]:
+    """Fork: snapshot de secretos de Hermes (Infisical) para este perfil.
+
+    Best-effort: fuera del runtime de Hermes (tests, CLI) devuelve ``{}``.
+    Nunca registra valores.
+    """
+    try:
+        from hermes_cli.env_loader import get_secret_source_values
+        from hermes_constants import get_hermes_home
+    except Exception:
+        return {}
+    try:
+        return dict(get_secret_source_values(get_hermes_home()) or {})
+    except Exception:
+        return {}
 
 
 def ensure_channel_registered(channel: str) -> None:

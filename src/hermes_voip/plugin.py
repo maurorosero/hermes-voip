@@ -355,8 +355,33 @@ def _env_enablement() -> dict[str, str]:
         for key, value in os.environ.items()
         if key.startswith(_EXTRA_ENV_PREFIXES) or key in _EXTRA_ENV_KEYS
     }
+    # Fork (maurorosero): con el gateway multiplexado los secretos de Infisical no
+    # están en os.environ — los entrega el snapshot por perfil de Hermes. Si una
+    # credencial de proveedor (ELEVENLABS_API_KEY, DEEPGRAM_API_KEY) no está en el
+    # entorno, se toma de ahí (solo esos dos nombres; nunca se registra el valor).
+    faltan = [k for k in _EXTRA_ENV_KEYS if not seed.get(k)]
+    if faltan:
+        snapshot = _hermes_secret_values()
+        for key in faltan:
+            value = snapshot.get(key)
+            if value:
+                seed[key] = value
     _warn_unknown_env_keys(seed)
     return seed
+
+
+def _hermes_secret_values() -> dict[str, str]:
+    """Fork: valores de las fuentes de secretos de Hermes (p.ej. Infisical) para
+    este perfil. Best-effort: fuera de Hermes (tests, CLI) devuelve ``{}``."""
+    try:
+        from hermes_cli.env_loader import get_secret_source_values
+        from hermes_constants import get_hermes_home
+    except Exception:
+        return {}
+    try:
+        return dict(get_secret_source_values(get_hermes_home()) or {})
+    except Exception:
+        return {}
 
 
 def _warn_unknown_env_keys(env: dict[str, str]) -> None:
